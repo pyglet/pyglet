@@ -396,7 +396,7 @@ class FMVoice(SynthesisSource):
         duration:
             The length, in seconds, of audio to generate.
         algorithm:
-            The operator routing. Defaults to ``ALGORITHM_0``.
+            The operator routing.
         feedback_level:
             The amount of self-feedback applied to the algorithm's feedback
             operator.
@@ -406,7 +406,8 @@ class FMVoice(SynthesisSource):
 
     sample_rate = 44800
 
-    def __init__(self, duration: float, algorithm: Algorithm, feedback_level: float = 0.0, envelope: Envelope | None = None):
+    def __init__(self, duration: float, algorithm: Algorithm, feedback_level: float = 0.0,
+                 envelope: Envelope | None = None):
         self.ops: list[Operator] = []
         self._feedback_level = feedback_level
 
@@ -426,13 +427,12 @@ class FMVoice(SynthesisSource):
         for source, target in self._algorithm.modulations:
             self._modulator_sources[target].append(source)
 
-        self._resize_operators()
-        self.set_feedback(self._feedback_level)
-
-    def _resize_operators(self) -> None:
+        # Number of Operators to fit the Algorithm:
         self.ops = self.ops[:self._operator_count]
         self.ops.extend(Operator(frequency=0.0) for _ in range(self._operator_count - len(self.ops)))
         self._values = [0.0] * self._operator_count
+
+        self.set_feedback(self._feedback_level)
 
     def _build_evaluation_order(self) -> tuple[tuple[int, ...], int]:
         """Validate ``algorithm`` and return render order and operator count.
@@ -511,18 +511,15 @@ class FMVoice(SynthesisSource):
 
         return tuple(order), operator_count
 
-    def _render_sample(self) -> float:
-        values = self._values
-        for operator in self._order:
-            modulation = 0.0
-            for source in self._modulator_sources[operator]:
-                modulation += values[source]
-            values[operator] = self.ops[operator].process(modulation)
-        return sum(values[op] for op in self._carriers) / len(self._carriers)
-
     def _get_generator(self) -> Generator[float]:
         while True:
-            yield self._render_sample()
+            values = self._values
+            for operator in self._order:
+                modulation = 0.0
+                for source in self._modulator_sources[operator]:
+                    modulation += values[source]
+                values[operator] = self.ops[operator].process(modulation)
+            yield sum(values[op] for op in self._carriers) / len(self._carriers)
 
     # ----- public API -----
 
