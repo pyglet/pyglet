@@ -5,7 +5,7 @@ import struct as _struct
 
 from typing import TYPE_CHECKING
 from random import uniform as _uniform
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pyglet.media.codecs.base import AudioData, AudioFormat, Source
 
@@ -110,8 +110,10 @@ class ADSREnvelope(Envelope):
         decay_bytes = int(sample_rate * self.decay)
         release_bytes = int(sample_rate * self.release)
         sustain_bytes = total_bytes - attack_bytes - decay_bytes - release_bytes
-        decay_step = (1 - sustain_amplitude) / decay_bytes
-        release_step = sustain_amplitude / release_bytes
+        # Guard against zero-length phases to avoid division by zero. A missing
+        # phase produces no samples, so its step value is never used:
+        decay_step = 0.0 if not decay_bytes else (1 - sustain_amplitude) / decay_bytes
+        release_step = 0.0 if not release_bytes else sustain_amplitude / release_bytes
         for i in range(1, attack_bytes + 1):
             yield i / attack_bytes
         for i in range(1, decay_bytes + 1):
@@ -312,71 +314,275 @@ class Sawtooth(SynthesisSource):
 
 
 #############################################
-#   Experimental multi-operator FM synthesis:
+#   Multi-operator FM synthesis:
 #############################################
 
-@dataclass(frozen=True, slots=True)
-class Modulation:
-    """Modulation mappint between two Operators, by index."""
-    source: int
-    target: int
-
-
-@dataclass(frozen=True, slots=True)
+@dataclass
 class Algorithm:
-    name: str
-    """The name of the algorithm."""
-    carriers: tuple[int, ...]
-    """A tuple of indices of carrier Operators."""
-    modulations: tuple[Modulation, ...]
-    """A tuple of Modulation objects, Operator interaction indices."""
+    """Describes how the FM operators are routed.
+
+    An algorithm is a plain description of operator routing built by assigning
+    its attributes::
+
+        algorithm = Algorithm("My patch")
+        algorithm.carriers = [3]
+        algorithm.modulations = [(0, 1), (1, 2)]
+        algorithm.feedback = 0
+
+    Validation and evaluation ordering are performed by :class:`FMVoice` when
+    the algorithm is compiled.
+
+    Attributes:
+        name:
+            A descriptive name for the algorithm.
+        carriers:
+            Operator indices whose output is mixed into the voice.
+        modulations:
+            ``(source, target)`` pairs. ``source`` phase-modulates ``target``.
+        feedback:
+            Operator index that feeds back into itself, or ``None``.
+    """
+
+    name: str = ""
+    carriers: list[int] = field(default_factory=list)
+    modulations: list[tuple[int, int]] = field(default_factory=list)
     feedback: int | None = None
-    """Index of which Operator to apply feedback to."""
+
+    @property
+    def operator_count(self) -> int:
+        return max(max(self.carriers, default=-1),
+                   max((i for pair in self.modulations for i in pair), default=-1),
+                   self.feedback if self.feedback is not None else -1) + 1
 
 
 class Operator:
-    """An FM operator (oscillator + phase modulation + optional feedback)."""
+    """A single FM operator with optional feedback."""
 
-    sample_rate: int = 44800
-
-    def __init__(self, frequency: float = 440.0, index: float = 1.0, feedback: float = 0.0, envelope: Envelope | None = None):
-        self.frequency = frequency
+    def __init__(self, frequency: float = 440.0, sample_rate: int = 44800, index: float = 1.0, feedback: float = 0.0):
+        self.sample_rate = sample_rate
         self.index = index
         self.feedback = feedback
 
-        self._step = 2.0 * _math.pi * frequency / self.sample_rate
+        self._frequency = frequency
+        self._step = 2.0 * _math.pi * frequency / sample_rate
         self._phase = 0.0
-        self._last = 0.0             # previous sample (for feedback)
+        self._last = 0.0
 
-        self.modulators: list[Operator] = []
+    @property
+    def frequency(self) -> float:
+        return self._frequency
 
-        # Envelope handling (optional)
-        self._envelope = envelope or FlatEnvelope(1.0)
-        # We don't know duration yet; will be set later or use a flat envelope
-        self._env_gen = self._envelope.get_generator(self.sample_rate, duration=1.0)
+    @frequency.setter
+    def frequency(self, value: float) -> None:
+        self._frequency = value
+        self._step = 2.0 * _math.pi * value / self.sample_rate
 
-    def add_modulator(self, op: Operator) -> None:
-        """Connect another operator as a modulator."""
-        self.modulators.append(op)
-
-    def __next__(self) -> float:
-        # Sum modulation from other operators
-        mod = sum(next(mod_op) for mod_op in self.modulators)
-
-        # Add self-feedback (nop if feedback == 0.0)
-        mod += self.feedback * self._last
-        # Generate sample, and apply envelope
-        value = _math.sin(self._phase + self.index * mod) * next(self._env_gen)
-
-        # Carry state forward
-        self._last = value
-        self._phase += self._step
-
+    def process(self, modulation: float = 0.0) -> float:
+        """Return the next sample, given the summed modulator input."""
+        modulation += self.feedback * self._last
+        self._last = value = _math.sin(self._phase + self.index * modulation)
+        self._phase = (self._phase + self._step) % _math.tau
         return value
 
     def reset(self) -> None:
-        """Reset phase and feedback state (needed for seeking)."""
         self._phase = 0.0
         self._last = 0.0
-        if self._envelope is not None:
-            self._env_gen = self._envelope.get_generator(self.sample_rate, duration=1.0)
+
+
+class FMVoice(SynthesisSource):
+    """Multi-operator FM voice.
+
+    Args:
+        duration:
+            The length, in seconds, of audio to generate.
+        algorithm:
+            The operator routing.
+        feedback_level:
+            The amount of self-feedback applied to the algorithm's feedback
+            operator.
+        envelope:
+            An optional master amplitude envelope.
+    """
+
+    sample_rate = 44800
+
+    def __init__(self, duration: float, algorithm: Algorithm, feedback_level: float = 0.0,
+                 envelope: Envelope | None = None):
+        self.ops: list[Operator] = []
+        self._feedback_level = feedback_level
+
+        self._algorithm = algorithm
+        self._compile_algorithm()
+
+        super().__init__(self._get_generator(), duration, self.sample_rate, envelope)
+
+    # ----- internal -----
+
+    def _compile_algorithm(self) -> None:
+        self._order, self._operator_count = self._build_evaluation_order()
+
+        self._carriers = tuple(self._algorithm.carriers)
+        self._modulator_sources: list[list[int]] = [[] for _ in range(self._operator_count)]
+
+        for source, target in self._algorithm.modulations:
+            self._modulator_sources[target].append(source)
+
+        # Number of Operators to fit the Algorithm:
+        self.ops = self.ops[:self._operator_count]
+        self.ops.extend(Operator(frequency=0.0) for _ in range(self._operator_count - len(self.ops)))
+        self._values = [0.0] * self._operator_count
+
+        self.set_feedback(self._feedback_level)
+
+    def _build_evaluation_order(self) -> tuple[tuple[int, ...], int]:
+        """Validate ``algorithm`` and return render order and operator count.
+
+        Modulators are returned before the operators they feed so each operator
+        advances exactly once per audio sample. Raises ``ValueError`` if the
+        routing is invalid or its modulation graph contains a cycle.
+        """
+        algorithm = self._algorithm
+
+        # Every referenced operator must be a non-negative integer index:
+        def check(operator, role):
+            if not isinstance(operator, int) or operator < 0:
+                raise ValueError(
+                    f"{role.capitalize()} operator index must be a non-negative integer, got {operator!r}"
+                )
+
+        nodes = set()
+
+        # A voice needs at least one carrier to render...
+        if not algorithm.carriers:
+            raise ValueError("Algorithm must define at least one carrier")
+        if len(set(algorithm.carriers)) != len(algorithm.carriers):
+            raise ValueError("Carrier operators must be unique")
+        for carrier in algorithm.carriers:
+            check(carrier, "carrier")
+            nodes.add(carrier)
+
+        # Modulations must be valid, non-self and unique pairs. Duplicate detection
+        # is done on unpacked index tuples so a malformed or unhashable modulation
+        # reports "Invalid modulation" / "Duplicate modulation" instead of leaking a
+        # confusing TypeError...
+        edges = set()
+        for modulation in algorithm.modulations:
+            try:
+                source, target = modulation
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid modulation {modulation!r}; expected a (source, target) pair") from None
+            check(source, "modulator")
+            check(target, "target")
+            if source == target:
+                raise ValueError("An operator cannot modulate itself; use feedback instead")
+            edge = (source, target)
+            if edge in edges:
+                raise ValueError("Duplicate modulation")
+            edges.add(edge)
+            nodes.update(edge)
+
+        # Feedback must be a valid index and part of the routed operators...
+        if algorithm.feedback is not None:
+            check(algorithm.feedback, "feedback")
+            nodes.add(algorithm.feedback)
+
+        operator_count = algorithm.operator_count
+        adjacency = [[] for _ in range(operator_count)]
+        incoming = [0] * operator_count
+        for source, target in sorted(edges):
+            adjacency[source].append(target)
+            incoming[target] += 1
+
+        # Topologically sort so each operator renders exactly once per sample.
+        # Kahn's algorithm: emit operators with no pending modulators first.
+        order: list[int] = []
+        ready = sorted(operator for operator in nodes if not incoming[operator])
+        while ready:
+            operator = ready.pop(0)
+            order.append(operator)
+            for target in adjacency[operator]:
+                incoming[target] -= 1
+                if not incoming[target]:
+                    ready.append(target)
+
+        if len(order) != len(nodes):
+            unresolved = ", ".join(str(operator) for operator in sorted(nodes - set(order)))
+            raise ValueError(f"Modulation cycle detected involving operators {unresolved}")
+
+        return tuple(order), operator_count
+
+    def _get_generator(self) -> Generator[float]:
+        while True:
+            values = self._values
+            for operator in self._order:
+                modulation = 0.0
+                for source in self._modulator_sources[operator]:
+                    modulation += values[source]
+                values[operator] = self.ops[operator].process(modulation)
+            yield sum(values[op] for op in self._carriers) / len(self._carriers)
+
+    # ----- public API -----
+
+    def seek(self, timestamp: float) -> None:
+        """Reset operators when seeking."""
+        for op in self.ops:
+            op.reset()
+        super().seek(timestamp)
+
+    @property
+    def algorithm(self):
+        """The Algorithm in use."""
+        return self._algorithm
+
+    @algorithm.setter
+    def algorithm(self, algorithm: Algorithm) -> None:
+        if not isinstance(algorithm, Algorithm):
+            raise TypeError("algorithm must be an Algorithm instance")
+        self._algorithm = algorithm
+        self._compile_algorithm()
+
+    def set_feedback(self, level: float) -> None:
+        """Set the amount of self-feedback for the algorithm's feedback operator."""
+        self._feedback_level = level
+        for op in self.ops:
+            op.feedback = 0.0
+        if self.algorithm.feedback is not None:
+            self.ops[self.algorithm.feedback].feedback = level
+
+    def set_frequency(self, op_index: int, frequency: float) -> None:
+        self.ops[op_index].frequency = frequency
+
+    def set_index(self, op_index: int, index: float) -> None:
+        self.ops[op_index].index = index
+
+
+# ----------------------------------------------------------------------
+#               example of popular default algorithms
+# ----------------------------------------------------------------------
+
+#: Four operators in series: OP1 -> OP2 -> OP3 -> OP4.
+ALGORITHM_0 = Algorithm("Algorithm 0", carriers=[3], modulations=[(0, 1), (1, 2), (2, 3)], feedback=0)
+
+#: OP1 and OP2 combine to modulate OP3, which modulates OP4.
+ALGORITHM_1 = Algorithm("Algorithm 1", carriers=[3], modulations=[(0, 2), (1, 2), (2, 3)], feedback=0)
+
+#: OP2 modulates OP3; OP1 and OP3 modulate OP4.
+ALGORITHM_2 = Algorithm("Algorithm 2", carriers=[3], modulations=[(1, 2), (2, 3), (0, 3)], feedback=0)
+
+#: OP1 modulates OP2; OP2 and OP3 modulate OP4.
+ALGORITHM_3 = Algorithm("Algorithm 3", carriers=[3], modulations=[(0, 1), (1, 3), (2, 3)], feedback=0)
+
+#: Two independent two-operator pairs: OP1 -> OP2 and OP3 -> OP4.
+ALGORITHM_4 = Algorithm("Algorithm 4", carriers=[1, 3], modulations=[(0, 1), (2, 3)], feedback=0)
+
+#: OP1 modulates the three carriers OP2, OP3, and OP4.
+ALGORITHM_5 = Algorithm("Algorithm 5", carriers=[1, 2, 3], modulations=[(0, 1), (0, 2), (0, 3)], feedback=0)
+
+#: OP1 modulates OP2; OP3 and OP4 are unmodulated carriers.
+ALGORITHM_6 = Algorithm("Algorithm 6", carriers=[1, 2, 3], modulations=[(0, 1)], feedback=0)
+
+#: Four parallel unmodulated carriers.
+ALGORITHM_7 = Algorithm("Algorithm 7", carriers=[0, 1, 2, 3], modulations=[], feedback=0)
+
+#: A single modulator/carrier pair, as used by OPLL/VRC7-style patches.
+ALGORITHM_2OP = Algorithm("2-operator FM", carriers=[1], modulations=[(0, 1)], feedback=0)
