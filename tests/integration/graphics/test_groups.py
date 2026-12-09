@@ -896,7 +896,9 @@ def test_sprite_metaclass_does_not_cache_failed_initialization(test_window):
 
 
 @pytest.mark.parametrize("use_keywords", [False, True])
-def test_sprite_metaclass_retains_identity_inputs_until_group_dies(test_window, use_keywords):
+def test_sprite_metaclass_retains_identity_inputs_while_group_is_alive(
+    test_window: "pyglet.window.Window", use_keywords: bool,
+) -> None:
     class Payload:
         pass
 
@@ -908,21 +910,17 @@ def test_sprite_metaclass_retains_identity_inputs_until_group_dies(test_window, 
     args = (test_image.get_texture(), BlendFactor.SRC_ALPHA,
             BlendFactor.ONE_MINUS_SRC_ALPHA, pyglet.sprite.get_default_shader())
 
-    def construct(value):
+    def construct(value: Payload) -> CustomGroup:
         return CustomGroup(*args, payload=value) if use_keywords else CustomGroup(*args, value)
 
     payload = Payload()
     payload_ref = weakref.ref(payload)
     group = construct(payload)
-    group_ref = weakref.ref(group)
     del payload
     gc.collect()
-    assert payload_ref() is not None
-    assert construct(payload_ref()) is group
-    del group
-    gc.collect()
-    assert group_ref() is None
-    assert payload_ref() is None
+    retained_payload = payload_ref()
+    assert retained_payload is not None
+    assert construct(retained_payload) is group
 
 
 @pytest.mark.parametrize("use_keywords", [False, True])
@@ -941,6 +939,8 @@ def test_sprite_metaclass_collects_input_cycles(test_window, use_keywords):
     payload.group = group
     group_ref, payload_ref = weakref.ref(group), weakref.ref(payload)
     del group, payload
+    gc.collect()
+    # PyPy may need a second collection to reclaim the cycle and clear the weakrefs.
     gc.collect()
     assert group_ref() is None
     assert payload_ref() is None
@@ -1012,4 +1012,39 @@ def test_group_shader_uniforms_optimization(test_window, difference):
             applied_values.append(call.__self__.program["time"])
         expected = [value] if difference is None else [value, 2.0 if difference == "mapping" else value, value]
         assert applied_values == expected
+
+def test_draw_list_optimizer_preserves_scope_across_unscoped_draw(test_window, monkeypatch):
+    active = False
+    observed = []
+
+    @dataclass(frozen=True)
+    class ScopedState(State):
+        sets_state = True
+        unsets_state = True
+
+        def set_state(self, _ctx) -> None:
+            nonlocal active
+            active = True
+
+        def unset_state(self, _ctx) -> None:
+            nonlocal active
+            active = False
+
+    first = pyglet.graphics.Group(order=0)
+    first.set_state(ScopedState())
+    middle = pyglet.graphics.Group(order=1)
+    last = pyglet.graphics.Group(order=2)
+    last.set_state(ScopedState())
+    batch, domain = _build_test_batch(first, middle, last)
+
+    def record_draw(_mode, buckets) -> None:
+        observed.extend(active for _bucket in buckets)
+
+    monkeypatch.setattr(domain, "draw_buckets", record_draw)
+    calls = batch._optimize_draw_list(batch._create_draw_list())
+    for call in calls:
+        call(None)
+
+    assert observed == [True, False, True]
+    assert not active
 

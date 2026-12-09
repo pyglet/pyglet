@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 from functools import lru_cache
+from math import lcm
 from typing import TYPE_CHECKING, Sequence
 
 from pyglet.enums import GraphicsAPI
@@ -139,13 +140,16 @@ class GLBufferObject(AbstractBuffer):
         self._set_data_uploaded()
 
     def set_bytes_region(self, offset: int, data: bytes | bytearray | memoryview) -> None:
-        # BufferObject updates are whole-buffer by design. Patch the local
-        # bytes and re-upload the full content.
         raw = bytes(data)
         self._validate_byte_range(offset, len(raw))
-        whole = bytearray(self.get_bytes()) if self._data_uploaded else bytearray(self.size)
-        whole[offset:offset + len(raw)] = raw
-        self.set_bytes(whole)
+        if not raw:
+            return
+        if self._allocated:
+            self.bind()
+        else:
+            self._ensure_allocated()
+        self._context.glBufferSubData(self.target, offset, len(raw), raw)
+        self._set_data_uploaded()
 
     def invalidate(self) -> None:
         self.bind()
@@ -301,11 +305,12 @@ class GLBackedBufferObject(BaseBackedBufferObject, GLBufferObject):
         self._mark_dirty_bytes(0, self.size)
 
     def set_bytes_region(self, offset: int, data: bytes | bytearray | memoryview) -> None:
-        assert 0 <= offset <= self.size and offset + len(data) <= self.size, (
-            f"Byte range [{offset}, {offset + len(data)}) exceeds buffer size {self.size}."
+        raw = bytes(data)
+        assert 0 <= offset <= self.size and offset + len(raw) <= self.size, (
+            f"Byte range [{offset}, {offset + len(raw)}) exceeds buffer size {self.size}."
         )
-        self.store.set_bytes(offset, data)
-        self._mark_dirty_bytes(offset, offset + len(data))
+        self.store.set_bytes(offset, raw)
+        self._mark_dirty_bytes(offset, offset + len(raw))
 
     def commit(self) -> None:
         """Commits all saved changes to the underlying buffer before drawing.
@@ -509,9 +514,7 @@ class GLUniformBufferObject(UniformBufferObject):
     ) -> None:
         self._context = context
         self.minimum_alignment = max(1, context.info.MAX_UNIFORM_BUFFER_OFFSET_ALIGNMENT)
-        requested_alignment = (
-            self.minimum_alignment if alignment is None else max(int(alignment), self.minimum_alignment)
-        )
+        requested_alignment = lcm(self.minimum_alignment, max(1, int(alignment)) if alignment is not None else 1)
         super().__init__(
             context,
             view_class,

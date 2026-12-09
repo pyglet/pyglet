@@ -240,8 +240,8 @@ class RingBuffer:
 
         if self.strict:
             raise RuntimeError(
-                "RingBuffer has no writable range. All reserved ranges are still in use. "
-                "Increase initial buffer size or copies_per_resource."
+                "RingBuffer has no writable range at the current position. "
+                "Increase copies_per_resource."
             )
         warnings.warn("RingBuffer wrapped while full. Consider growing range capacity to avoid more stalls.")
         new_range = self._allocate_range()
@@ -396,7 +396,7 @@ class UniformBufferObject(RingBuffer):
         self,
         copies_per_resource: int | None = None,
     ) -> list[BufferRange]:
-        """Reserve ranges and storage capacity."""
+        """Reserve ranges and storage capacity before the first upload in strict mode."""
         count = self.copies_per_resource if copies_per_resource is None else max(1, int(copies_per_resource))
         # Ensure capacity first incase a failed resize leaves the allocator unchanged.
         self._ensure_storage_for_commit(self._next_offset + count * self.range_stride)
@@ -474,9 +474,9 @@ class UniformBufferObject(RingBuffer):
 
         if self.strict and required_size > self.size:
             raise RuntimeError(
-                f"UniformBufferObject backing store full at {self.size} bytes while ranges are in use "
-                "by submitted frames. "
-                "Increase initial buffer size or copies_per_resource."
+                f"UniformBufferObject backing store full at {self.size} bytes ({required_size} bytes required). "
+                "Strict mode disallows growing the buffer after the first upload. "
+                "Reserve all required ranges before uploading."
             )
 
         current_size = max(1, self.size)
@@ -774,6 +774,16 @@ class CTypeDataStore(BufferDataStore):
         return memoryview(data)
 
     def set_bytes(self, offset: int, data: ByteSource) -> None:
+        if isinstance(data, bytes) or (
+            isinstance(data, memoryview) and isinstance(data.obj, bytes) and data.c_contiguous
+        ):
+            # Immutable sources can be copied directly without an intermediate snapshot.
+            raw_view = memoryview(data).cast("B")
+            self._validate_byte_range(offset, raw_view.nbytes)
+            memoryview(self._data).cast("B")[offset:offset + raw_view.nbytes] = raw_view
+            return
+
+        # Snapshot mutable or noncontiguous sources, including overlapping views.
         raw = bytes(data)
         self._validate_byte_range(offset, len(raw))
         ctypes.memmove(self._data_ptr + offset, raw, len(raw))
@@ -781,8 +791,8 @@ class CTypeDataStore(BufferDataStore):
     def get_region(self, start: int, count: int) -> Array[Any]:
         byte_start = self.stride * start
         array_count = self.element_count * count
-        ptr_type = ctypes.POINTER(self._ctype * array_count)
-        return ctypes.cast(self._data_ptr + byte_start, ptr_type).contents
+        # POINTER(array_type) permanently caches a pointer type for each view length.
+        return (self._ctype * array_count).from_address(self._data_ptr + byte_start)
 
     def set_region(self, start: int, count: int, data: Sequence[float | int]) -> None:
         array_start = self.element_count * start

@@ -19,6 +19,8 @@ Layout:
 """
 
 import os
+from pathlib import Path
+from zipfile import ZipFile
 from builtins import open as builtin_open
 from unittest import mock
 
@@ -104,6 +106,35 @@ def test_sub_subfolder(loader):
 def test_sub_subfolder_trailing_slash(loader):
     loader.path = ['dir1/dir1/']
     assert loader.file('f3.txt').read().strip() == asbytes('F3')
+
+
+@pytest.mark.parametrize('root', ['', 'assets/sub', 'assets/sub/'])
+def test_zip_search_root_preserves_names_and_ancestry(tmp_path: Path, root: str) -> None:
+    archive = tmp_path / 'assets.zip'
+    contents = {
+        'assets/sub/test.txt': b'nested',
+        'assets/sub/assets.txt': b'name shares prefix characters',
+        'assets/sub/deeper/test.txt': b'deeper',
+        'other/assets/sub/foreign.txt': b'unrelated',
+        'assets/submarine/sibling.txt': b'sibling',
+        'assets/sub': b'same name as directory',
+    }
+    with ZipFile(archive, 'w') as zip_file:
+        for name, data in contents.items():
+            zip_file.writestr(name, data)
+
+    loader = resource.Loader(pathlist=[str(archive) + '/' + root])
+    loader.reindex()
+    prefix = root.rstrip('/') + '/' if root else ''
+    expected = {name[len(prefix):]: data for name, data in contents.items() if name.startswith(prefix)}
+    location = loader.location(next(iter(expected)))
+    try:
+        assert set(loader._index) == set(expected)
+        for name, data in expected.items():
+            with loader.file(name) as file:
+                assert file.read() == data
+    finally:
+        location.zip.close()
 
 
 def test_zipfile(loader):
@@ -207,3 +238,50 @@ def test_loads_streaming_media_from_test_data(data_loader, opened_files):
 
     assert isinstance(source, pyglet.media.StreamingSource)
     assert not get_open_file(opened_files, 'media/alert.wav').closed
+
+
+@pytest.mark.parametrize('archive', [False, True])
+def test_shared_locations_and_search_precedence(tmp_path: Path, archive: bool) -> None:
+    roots: list[str] = []
+    archive_path = tmp_path / 'resources.zip'
+    for directory in ('first', 'second'):
+        files = {'common.txt': directory, f'{directory}.txt': directory,
+                 'nested/child.txt': directory}
+        if archive:
+            with ZipFile(archive_path, 'a') as zip_file:
+                for name, content in files.items():
+                    zip_file.writestr(f'{directory}/{name}', content)
+            roots.append(f'{archive_path}/{directory}')
+        else:
+            root = tmp_path / directory
+            for name, content in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            roots.append(str(root))
+
+    loader = resource.Loader(pathlist=roots)
+    loader.reindex()
+    first = loader.location('first.txt')
+    second = loader.location('second.txt')
+    try:
+        assert first is not second
+        assert loader.location('common.txt') is first
+        assert loader.location('nested/child.txt') is first
+        for name in ('common.txt', 'first.txt', 'nested/child.txt'):
+            with loader.file(name) as file:
+                assert file.read() == b'first'
+        with loader.file('second.txt') as file:
+            assert file.read() == b'second'
+
+        loader.path.reverse()
+        loader.reindex()
+        assert loader.location('common.txt') is loader.location('second.txt')
+        with loader.file('common.txt') as file:
+            assert file.read() == b'second'
+    finally:
+        if archive:
+            locations = (first, second, loader.location('first.txt'), loader.location('second.txt'))
+            for location in locations:
+                location.zip.close()
+
