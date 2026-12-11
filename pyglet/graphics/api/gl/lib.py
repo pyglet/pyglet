@@ -108,7 +108,14 @@ link_WGL_proxy: GLLinkFunction | None = None
 link_GL: GLLinkFunction
 link_GL_proxy: GLLinkFunction
 
-if pyglet.compat_platform in ('win32', 'cygwin'):
+if pyglet.IS_DOC_BUILD:
+    def link_GL(name: str, restype: Any, argtypes: Any, requires: str | None = None,  # noqa: N802, ARG001
+                suggestions: Sequence[str] | None = None) -> Callable[..., Any]:
+        """Return a placeholder, as documentation builds do not load the native platform bindings."""
+        return missing_function(name, requires, suggestions)
+
+    link_GL_proxy = link_GL  # noqa: N816
+elif pyglet.compat_platform in ('win32', 'cygwin'):
     from pyglet.libs.win32.lib_wgl import link_GL, link_GL_proxy, link_WGL
 elif pyglet.compat_platform in ('darwin', 'ios'):
     from pyglet.libs.darwin.lib_agl import link_GL, link_GL_proxy, link_AGL
