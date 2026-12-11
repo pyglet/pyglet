@@ -3,6 +3,10 @@ import subprocess
 import sys
 
 import pytest
+pytestmark = pytest.mark.skipif(
+    sys.platform == "emscripten",
+    reason="Pyodide cannot start a separate Python process.",
+)
 
 DOC_BUILD_IMPORT = """
 import pyglet
