@@ -835,7 +835,7 @@ class ImageData(AbstractImage):
             if diff > 0:
                 # New pitch is shorter than old pitch, chop bytes off each row
                 new_pitch = abs(pitch)
-                rows = [data[i:i + new_pitch - diff] for i in range(0, len(data), new_pitch)]
+                rows = [data[i:i + new_pitch] for i in range(0, len(data), abs(current_pitch))]
                 data = b''.join(rows)
 
             elif diff < 0:
