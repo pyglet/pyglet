@@ -1,7 +1,36 @@
+"""Unit test configuration.
+
+Enforces the tests/unit convention (see tests/README.md): unit tests must not
+import or use system resources.
+"""
+
+import sys
 from typing import Tuple
 from unittest import mock
 
+import pyglet
 from pytest import fixture
+
+# ``import pyglet.media`` / ``import pyglet.image`` probe for optional codecs
+# and audio drivers at import time (``add_default_codecs`` runs while the
+# packages import themselves, so it cannot be mocked directly). Stub the
+# modules those probes would import with ``None``: their ``from . import X``
+# then raises ImportError and the probes skip them via their existing
+# ``except ImportError: pass`` paths — the library's "codec unavailable"
+# route. ``setdefault`` leaves any module already imported (e.g. by integration
+# tests collected earlier in the same session) untouched.
+for _stub_name in (
+        'pyglet.media.codecs.gstreamer',   # system PyGObject / GStreamer
+        'pyglet.media.codecs.pyogg',       # system libogg / libvorbis
+        'pyglet.media.codecs.ffmpeg_lib',  # system libav* shared libraries
+        'pyglet.image.codecs.gdkpixbuf2',  # system libgdk_pixbuf
+        ):
+    sys.modules.setdefault(_stub_name, None)
+
+# Keep the audio-driver probe from loading libopenal or connecting to
+# PulseAudio when ``pyglet.media`` is imported. The silent driver is pure
+# Python and satisfies the driver contract.
+pyglet.options.audio = ("silent",)
 
 
 @fixture
