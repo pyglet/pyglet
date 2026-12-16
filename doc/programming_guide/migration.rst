@@ -4,6 +4,7 @@ Migrating from pyglet 2.1 to pyglet 3.0
 =======================================
 This page will help you upgrade your project from pyglet 2.x to pyglet 3.0.
 
+Before you get started, make sure you're using **Python 3.11 or newer**.
 
 .. contents::
     :depth: 3
@@ -16,7 +17,7 @@ the library. You should find that the vast majority of the high-level API (sprit
 the same as before, but much of the lower level and internal modules have changed. We hope that this page
 will make upgrading to pyglet v3.0 relatively straight-forward.
 
-Some of the major changes include::
+Some of the major changes include:
 
 * Refactored location of graphics libraries (OpenGL).
 * Removal of image.blit, and some other legacy patterns.
@@ -37,6 +38,23 @@ channel to let us know about it.
 
 .. _migration-options:
 
+Options to update
+^^^^^^^^^^^^^^^^^
+
+If you set any of the following ``pyglet.options`` in your application,
+you'll need to update them for 3.0. As before, set your graphics options
+before importing the window or graphics modules.
+
+* Remove assignments to ``pyglet.options.shadow_window``. Create a window
+  before loading GPU resources, as described below.
+* Replace ``dpi_scaling="real"`` or ``"scaled"`` with ``"platform"`` (the default)
+  or ``"stretch"``. For pixel dimensions use ``window.get_framebuffer_size()``.
+* If you used ``dw_legacy_naming`` on Windows, switch to
+  ``font_name_compatibility``, which is available across platforms.
+* Rename ``debug_gl``, ``debug_gl_trace``, ``debug_gl_trace_args``, and
+  ``debug_gl_shaders`` to ``debug_api``, ``debug_api_trace``,
+  ``debug_api_trace_args``, and ``debug_api_shaders``. Remove ``debug_texture``.
+  Update corresponding ``PYGLET_*`` environment variables as well.
 
 pyglet.gl reorganization
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -82,86 +100,98 @@ and new rendering helpers, refer to the enums.
 
 Shader vertex formats
 ^^^^^^^^^^^^^^^^^^^^^
-`ShaderProgram` now requires a `vertex_layout` keyword argument. In most
+``ShaderProgram`` now requires a ``vertex_layout`` keyword argument. In most
 cases, define the geometry storage format when creating the program::
 
-```
-program = pyglet.graphics.ShaderProgram(
-    vertex_shader,
-    fragment_shader,
-    vertex_layout=pyglet.graphics.VertexLayout(position="2f", colors="4Bn"),
-)
-```
+    from pyglet.enums import GeometryMode
 
-Pass `None` to infer the default layout from the linked shader inputs::
+    layout = pyglet.graphics.VertexLayout(position="2f", colors="4Bn")
 
-```
-program = pyglet.graphics.ShaderProgram(
-    vertex_shader,
-    fragment_shader,
-    vertex_layout=None,
-)
-```
+    program = pyglet.graphics.ShaderProgram(
+        vertex_shader,
+        fragment_shader,
+        vertex_layout=layout,
+    )
 
-Vertex-list creation no longer accepts `(format, values)` tuples. Move the
-format into the program's `VertexLayout` and pass only the attribute data
+Pass ``None`` to infer the default layout from the linked shader inputs::
+
+    program = pyglet.graphics.ShaderProgram(
+        vertex_shader,
+        fragment_shader,
+        vertex_layout=None,
+    )
+
+Vertex-list creation no longer accepts ``(format, values)`` tuples. Move the
+format into the program's ``VertexLayout`` and pass only the attribute data
 when creating the vertex list.
 
 Replace::
 
-```
-program.vertex_list(
-    3,
-    GeometryMode.TRIANGLES,
-    colors=("Bn", colors),
-)
-```
+    program.vertex_list(
+        3,
+        pyglet.gl.GL_TRIANGLES,
+        colors=("Bn", colors),
+    )
 
 with::
 
-```
-program = pyglet.graphics.ShaderProgram(
-    vertex_shader,
-    fragment_shader,
-    vertex_layout=pyglet.graphics.VertexLayout(colors="4Bn"),
-)
+    color_layout = pyglet.graphics.VertexLayout(colors="4Bn")
+    program = pyglet.graphics.ShaderProgram(
+        vertex_shader,
+        fragment_shader,
+        vertex_layout=color_layout,
+    )
 
-program.vertex_list(
-    3,
-    GeometryMode.TRIANGLES,
-    colors=colors,
-)
-```
+    program.vertex_list(
+        3,
+        GeometryMode.TRIANGLES,
+        colors=colors,
+    )
 
-A `VertexLayout` also defines instance divisors. For example::
+Supply values for all active shader inputs. The example above assumes
+a shader with only a color attribute. For a shader with a position input,
+also pass ``position=positions``.
 
-```
-layout = pyglet.graphics.VertexLayout(
-    position="3f",
-    translation="3f/1",
-)
-```
+A ``VertexLayout`` also defines instance divisors. For example::
 
-Adding a divisor `/` with a number `1` defines it as per-instance and
+    layout = pyglet.graphics.VertexLayout(
+        position="3f",
+        translation="3f/1",
+    )
+
+Adding a divisor ``/`` with a number ``1`` defines it as per-instance and
 larger values advance the attribute once every corresponding number of instances.
 
-The program's `vertex_layout` should normally describe the geometry used with
+The program's ``vertex_layout`` should normally describe the geometry used with
 that program. When the same linked shader needs to consume geometry with a
-different compatible layout, use `get_vertex_view`::
+different compatible layout, use ``get_vertex_view``::
 
-```
-float_colors = program.get_vertex_view(
-    pyglet.graphics.VertexLayout(colors="4f")
-)
+    float_colors = program.get_vertex_view(
+        pyglet.graphics.VertexLayout(colors="4f")
+    )
 
-byte_colors = program.get_vertex_view(
-    pyglet.graphics.VertexLayout(colors="4Bn")
-)
-```
+    byte_colors = program.get_vertex_view(
+        pyglet.graphics.VertexLayout(colors="4Bn")
+    )
 
 This allows the same shader, for example, to consume either floating-point
 colors or normalized unsigned-byte colors without creating another linked
 shader program.
+
+
+Drawing and uniform buffers
+---------------------------
+
+Bind a uniform buffer explicitly with ``block.bind(ubo)``. For per-group
+data, create a region and attach it before adding geometry to the batch.
+For a shader with a ``Material`` block containing a float named ``opacity``::
+
+    block = program.uniform_blocks["Material"]
+    region = block.create_ubo_region()
+    with region as material:
+        material.opacity = 0.8
+    group = pyglet.graphics.ShaderGroup(program)
+    group.set_uniform_buffer(region)
 
 
 Image changes and removal of image.blit
@@ -172,10 +202,10 @@ was somewhat blurred until now. ``ImageData`` is intended to represent raw pixel
 while ``Texture`` objects represent data stored on the GPU. Keeping everything in the same module led to ambiguous
 behavior and inconsistent expectations.
 
-With those changes in mind, ``ImageData.blit`` has also been removed, as this is no longer consistent with
-that separation.
+With those changes in mind, ``ImageData.blit()`` and ``Texture.blit()`` are no longer supported.
+Both now raise ``NotImplementedError``.
 
-Instead, to draw an image, create a py:class:`~pyglet.sprite.Sprite` and construct it with either a ``Texture`` or
+Instead, to draw an image, create a :py:class:`~pyglet.sprite.Sprite` and construct it with either a ``Texture`` or
 ``ImageData``.
 
 .. note:: It is still recommended to use batching when creating objects such as sprites, as it produces large
@@ -183,6 +213,37 @@ Instead, to draw an image, create a py:class:`~pyglet.sprite.Sprite` and constru
 
 Additionally, ``ImageData.get_data`` and ``ImageData.set_data`` have been removed after being deprecated. Use
 ``ImageData.get_bytes`` and ``ImageData.set_bytes`` instead (the same applies to ``ImageDataRegion``).
+
+You can import ``Texture``, ``TextureGrid``, ``Texture3D``, and ``TextureArray`` from
+``pyglet.graphics``. Region classes live in ``pyglet.graphics.texture`` and atlas
+utilities in ``pyglet.graphics.atlas``.
+
+If you're updating the pixels in a texture, replace ``Texture.blit_into()``
+with ``Texture.upload()``. To read the pixels back, use ``Texture.fetch()``.
+``Texture.get_image_data()`` still calls ``fetch()``.
+
+The software S3TC decoder and ``TileableTexture`` have
+been removed. Provide an uncompressed asset if the target hardware cannot
+upload your compressed format.
+
+Sprite anchors and layers
+-------------------------
+
+Move ``image.anchor_x`` and ``image.anchor_y`` to each sprite. Two sprites
+can now rotate around different points on the same texture::
+
+    from pyglet.enums import Anchor
+
+    texture = pyglet.resource.texture("player.png")
+    centered = pyglet.sprite.Sprite(texture, anchor=Anchor.CENTER)
+    offset = pyglet.sprite.Sprite(texture, anchor=(12, 8))
+    offset.anchor_position = (16, 8)
+
+The new ``anchor`` parameter follows ``z``. Pass subsequent arguments such as
+``blend_src``, ``blend_dest``, and ``batch`` by name to avoid shifting positional
+arguments. Import ``MultiTextureSprite`` from ``pyglet.sprite`` instead of
+``pyglet.experimental.multitexture_sprite``. Use ``set_layer(name, image)``
+and ``set_frame_index(name, index)`` to update a specific layer.
 
 Removed image buffer APIs
 -------------------------
@@ -217,28 +278,38 @@ consistently in the same way :py:meth:`~pyglet.image.load` was, causing confusio
 decisions explained in the previous section, the behavior of this function has been changed.
 
 With these changes being needed, the :py:meth:`~pyglet.resource.texture` was also updated to correct this ambiguity. In
-previous versions  _only_ returned a standalone ``Texture`` instance - there was no automatic texture atlas support.
+previous versions it only returned a standalone ``Texture`` instance - there was no automatic texture atlas support.
 With v3.0, :py:meth:`~pyglet.resource.texture` now supports automatically adding to an atlas, mimicking how
 :py:meth:`~pyglet.resource.image` previously behaved.
 
 .. note:: You can still opt to get a standalone ``Texture`` by passing the ``atlas=False`` argument, if you wish.
 
-In summary, going forward, migrate your code to instead use :py:meth:`~pyglet.resource.texture` as it will give the
-previous behavior of loading into a texture atlas.
+Here's how you can choose which one to use::
 
-.. note:: While using :py:meth:`~pyglet.resource.image` will still work, you may experience significant performance
-          penalties in doing so. Please update your functions to this new usage.
+    pixels = pyglet.resource.image("player.png")                  # CPU data
+    sprite_texture = pyglet.resource.texture("player.png")        # Allow atlasing
+    standalone = pyglet.resource.texture("player.png", atlas=False)
+
+If you were using :py:meth:`~pyglet.resource.image` to load sprites, you'll
+usually want to switch to :py:meth:`~pyglet.resource.texture` so you keep
+the performance benefits of sharing a texture atlas.
+
+Move any ``flip_x``, ``flip_y``, or ``rotate`` arguments from
+``resource.image()`` to ``resource.texture()``.
 
 Image Grids
 -----------
-The function `pyglet.image.ImageGrid.get_texture_sequence` has been removed. This is no longer recommended,
-as it created it's own texture, further reducing performance. Going forward, it is best to
-use :py:class:`~pyglet.graphics.texture.TextureGrid`. This behaves the same way as :py:class:`~pyglet.image.ImageGrid`, but
-for textures. This will allow you to use an already existing texture, such as one loaded from an atlas.
+The method ``ImageGrid.get_texture_sequence()`` is deprecated. If you already
+have an image grid, you can use ``pyglet.graphics.TextureGrid.from_image_grid(grid)``.
+If you've already loaded your texture, we recommend creating a
+:py:class:`~pyglet.graphics.texture.TextureGrid` directly. This behaves the same
+way as :py:class:`~pyglet.image.ImageGrid`, but for textures. This will allow
+you to use an existing texture, such as one loaded from an atlas.
 
 
 Separation of Media Players
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 The former ``pyglet.media.Player`` class has been split into two dedicated classes: :py:class:`~pyglet.media.AudioPlayer`
 and :py:class:`~pyglet.media.VideoPlayer`. This separation makes the API clearer by distinguishing pure audio playback
 from video playback, which requires GPU-accelerated rendering and integration with the graphics system.
@@ -249,8 +320,42 @@ Video playback has always needed FFmpeg integration, but did not need it for mor
 By decoupling these responsibilities, pyglet can provide more focused, maintainable implementations
 while avoiding unnecessary dependencies for applications that only need audio or only need video.
 
+Media Loading
+-------------
+Along with the split to the media players, media loading functions have also been split into explicit audio/video calls.
+
+* ``pyglet.media.load`` -> ``pyglet.media.load_audio`` or ``pyglet.media.load_video``
+* ``pyglet.resource.media`` -> ``pyglet.resource.audio`` or ``pyglet.resource.video``
+
+For audio, queue the source on an audio player::
+
+    music = pyglet.media.AudioPlayer()
+    music.queue(pyglet.media.load_audio("music.ogg"))
+    music.play()
+
+Video playback requires FFmpeg and a current graphics context. Create
+the window first, then call the player's ``draw()`` method each frame::
+
+    window = pyglet.window.Window()
+    video = pyglet.media.VideoPlayer()
+    video.queue(pyglet.media.load_video("movie.mp4"))
+    video.play()
+
+    @window.event
+    def on_draw():
+        window.clear()
+        video.draw()
+
+    pyglet.app.run()
+
+To draw video alongside other objects, pass your batch to
+``VideoPlayer(batch=batch)`` and call ``batch.draw()`` once per frame.
+
+Use ``pause()`` to resume later. Calling ``stop()`` clears the current source
+and the queue.
+
 SourceGroup removal
-^^^^^^^^^^^^^^^^^^^
+-------------------
 ``pyglet.media.SourceGroup`` has been removed as it was not maintained and
 clunky to use and manage sources. Similar behavior has been implemented as a
 separate audio player.
@@ -258,22 +363,18 @@ separate audio player.
 Use :py:class:`~pyglet.media.GaplessAudioPlayer` to queue the individual audio
 sources directly. It is intended for audio that should flow continuously from
 one file into the next. The sources must be audio-only and use matching audio
-formats. For example, replace a group queued on an ``GaplessAudioPlayer`` with::
+formats. For example, you can queue two tracks like this::
 
     player = pyglet.media.GaplessAudioPlayer()
     player.queue([first_source, second_source])
     player.play()
 
-Media Loading
--------------
-Along with the split to the media players, media loading functions have also been split into explicit audio/video calls.
+Custom audio sources
+--------------------
 
-Here are the following API changes:
-
-* ``pyglet.media.load`` -> ``pyglet.media.load_audio`` or ``pyglet.media.load_video``
-* ``pyglet.resource.media`` -> ``pyglet.resource.audio`` or ``pyglet.resource.video``
-
-The behavior and signature has been kept the same.
+Update ``get_audio_data(self, num_bytes)`` implementations and callers to
+drop ``compensation_time``. Return ``AudioData(data, length)`` for a packet.
+The constructor no longer accepts ``timestamp``, ``duration``, or ``events``.
 
 Loading resources before Window creation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -413,7 +514,7 @@ Previously to apply a state, your group might look like this::
             glActiveTexture(GL_TEXTURE0)
 
         def unset_state(self):
-            # not necessary
+            pass
 
 
     texture_enable_group = TextureEnableGroup()
@@ -422,29 +523,30 @@ Previously to apply a state, your group might look like this::
     class TextureBindGroup(pyglet.graphics.Group):
         def __init__(self, texture):
             super().__init__(parent=texture_enable_group)
-            assert texture.target = GL_TEXTURE_2D
+            assert texture.target == GL_TEXTURE_2D
             self.texture = texture
 
         def set_state(self):
-            glBindTexture(GL_TEXTURE_2D, self.texture.handle)
+            glBindTexture(GL_TEXTURE_2D, self.texture.id)
 
         def unset_state(self):
-            # not required
+            pass
 
         def __eq__(self, other):
             return (self.__class__ is other.__class__ and
-                    self.texture.key == other.texture.key and
+                    self.texture.id == other.texture.id and
                     self.texture.target == other.texture.target and
                     self.parent == other.parent)
 
         def __hash__(self):
-            return hash((self.texture.key, self.texture.target))
+            return hash((self.texture.id, self.texture.target))
 
-That same group with Pyglet 3.0 look like this::
+That same group with Pyglet 3.0 looks like this::
 
     class TextureGroup(pyglet.graphics.Group):
         def __init__(self, texture):
-            self.set_texture(texture, binding=0)
+            super().__init__()
+            self.set_texture(texture, texture_unit=0)
 
     group = TextureGroup(texture)
 
@@ -461,9 +563,10 @@ need for you to use direct API related calls (such as OpenGL).
 
 This change should only affect you if you utilize any sort of custom groups in your code.
 
-You will notice in the above example there is no longer a ``set_state`` or ``unset_state`` method on the Group itself;
-These methods have have been moved into the ``State`` object. Refer to the rendering guide section: "Creating a custom
-state" to learn the new way to do this.
+Configure states **before** adding the group to a batch. For custom
+behavior, subclass ``pyglet.graphics.State`` and implement
+``set_state(self, ctx)`` and ``unset_state(self, ctx)``. Register the instance
+with ``group.set_state(state)``. See :ref:`guide_graphics` for details.
 
 UI manager, widgets, and layouts
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -491,7 +594,70 @@ and ``ScrollableRegion``.
 
 Some limited styling options have also been added.
 
+Replace ``entry.focus = True`` with ``ui.set_focus(entry)`` and clear focus
+with ``ui.set_focus(None)``. Check ``ui.focused_widget`` to see which widget
+receives keyboard input. Rename widget hover callbacks to
+``on_mouse_enter_widget(x, y)`` and ``on_mouse_leave_widget(x, y)``.
+Window-level mouse enter and leave events keep their names.
+
 See :ref:`guide_gui` for more information on the new UI changes.
+
+Fonts and text styles
+^^^^^^^^^^^^^^^^^^^^^
+
+Replace ``italic=True`` with ``style="italic"`` and ``italic=False`` with
+``style="normal"`` in ``pyglet.font.load()`` and label constructors.
+Update ``label.italic`` assignments to ``label.style``. Use the enums in
+``pyglet.enums`` for weight, style, and stretch::
+
+    from pyglet.enums import Style, Weight
+
+    label = pyglet.text.Label("Ready", weight=Weight.BOLD, style=Style.ITALIC)
+    label.style = Style.NORMAL
+
+If you pass a list of font names to a label, ``label.font_name`` now tells
+you which family pyglet selected. For custom fonts, you can listen for
+``on_font_loaded`` on ``pyglet.font.manager`` or call
+``pyglet.font.get_custom_font_names()`` to see which families you've loaded.
+
+For fallback families, replace ``font.add_fallback()`` and
+``font.remove_fallback()`` with a named group registered before use::
+
+    fonts = pyglet.font.FontGroup("UI")
+    fonts.add("Arial")
+    fonts.add("Noto Sans")
+    pyglet.font.add_group(fonts)
+    label.font_name = "UI"
+
+Controller events
+^^^^^^^^^^^^^^^^^
+
+Replace ``on_stick_motion(controller, stick, vector)`` and
+``on_trigger_motion(controller, trigger, value)`` with separate handlers.
+The event name identifies the side, so remove the extra argument::
+
+    @controller.event
+    def on_leftstick_motion(controller, vector):
+        print(vector.x, vector.y)
+
+    @controller.event
+    def on_righttrigger_motion(controller, value):
+        print(value)
+
+The other two events are ``on_rightstick_motion`` and ``on_lefttrigger_motion``.
+
+Model transforms
+^^^^^^^^^^^^^^^^
+
+Replace assignments to ``model.matrix`` with per-instance translation,
+rotation, and scale. Keep the returned instance to update it later::
+
+    from pyglet.math import Quaternion, Vec3
+
+    instance = model.create_instance()
+    instance.translation = Vec3(2, 0, 0)
+    instance.rotation = Quaternion.from_rotation(0.5, Vec3(0, 1, 0))
+    instance.scale = Vec3(2, 2, 2)
 
 Other notable API changes
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -504,10 +670,6 @@ Additional changes not covered above:
   ``Config`` or multiple ``Config`` objects (in priority order) to
   ``Window(config=...)``. See :ref:`guide_window-config`.
 
-* ``pyglet.graphics.Texture``:
-  ``Texture.blit_into`` was renamed to ``Texture.upload`` and
-  ``Texture.get_image_data`` was renamed to ``Texture.fetch`` to better reflect that these involve GPU requests.
-
 * Graphics resource identities:
   Backend-created resources such as textures, buffers, shaders, shader programs,
   framebuffers, renderbuffers, and vertex arrays now separate their backend
@@ -516,25 +678,15 @@ Additional changes not covered above:
   hashing, batching, or cache keys. The read-only ``resource.id`` alias is
   deprecated; replace it with ``handle``.
 
-* Fonts and text:
-  ``pyglet.font.manager`` now supports custom font-name callbacks,
-  ``pyglet.font.get_custom_font_names`` was added, and ``pyglet.font.FontGroup``
-  allows grouped font fallbacks. ``Label.font_name`` now returns the resolved
-  font family name, not the style string passed in. The Windows-only
-  ``pyglet.options.dw_legacy_naming`` option was removed; use the
-  cross-platform ``pyglet.options.font_name_compatibility`` option instead.
-
 * ``pyglet.window``:
   ``Window.set_mouse_visible`` was renamed to
   ``Window.set_mouse_cursor_visible``, and ``Window.set_mouse_platform_visible``
   was renamed to ``Window.set_mouse_cursor_platform_visible``.
   ``MouseCursor.gl_drawable`` was renamed to ``MouseCursor.api_drawable``.
 
-* ``pyglet.input``:
-  Controllers now dispatch separate events for left/right sticks and
-  left/right triggers.
+  Use ``window.present()`` to swap buffers in a custom event loop.
+  ``window.flip()`` remains an alias.
 
-* ``pyglet.window``:
-  As mentioned above in the shadow window section. The ``context`` keyword argument in Pyglet window
-  creation has been changed take an existing context. This context will share resources with the
-  newly created window.
+* Context sharing:
+  Passing ``context=other_window.context`` creates a new context that shares
+  eligible resources. Create a separate batch for each drawing context.

@@ -83,6 +83,15 @@ class PlayerTestCase(unittest.TestCase):
         self._clock_patcher.stop()
         self._texture_patcher.stop()
 
+    def test_video_player_uses_default_batch_and_its_context(self) -> None:
+        context = MagicMock()
+        batch = pyglet.graphics.Batch(context)
+        with mock.patch('pyglet.graphics.get_default_batch', return_value=batch):
+            player = VideoTestPlayer()
+
+        self.assertIs(player.batch, batch)
+        self.assertIs(player._context, context)
+
     def test_video_position_defaults_to_origin(self):
         self.assertEqual(self.video_player.position, (0, 0, 0))
 
