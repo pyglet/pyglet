@@ -8,14 +8,14 @@
 and other visually rich applications. It supports Windowing, input event handling, Controllers & Joysticks,
 OpenGL graphics, loading images and videos, and playing sounds and music. *pyglet* works on Windows, OS X and Linux.
 
-> :exclamation: :exclamation: **We are preparing to release a major pyglet update very soon**.
-> Version 3.0 will include an extensive internal rewrite, bringing support for multiple rendering backends
-> and significant performance improvements. This brings back support for some legacy platforms, as well as
-> new support for WebGL. The high level APIs will be largely the same, but some adjustments will be necessary
-> if you are using OpenGL directly in your game or application. See the migration guide to prepare for the
-> new release at https://pyglet.readthedocs.io/en/development/programming_guide/migration.html, and try out
-> the new release by downloading a 3.0.devX release today (pip install --upgrade pyglet --pre). 
-> **If you want to do a pull request for the previous release, please target the appropriate branch**. 
+> :exclamation: :exclamation: **The pyglet v3.0.x series has been released**.
+> Version 3.0 includes an extensive internal rewrite, bringing support for multiple rendering backends
+> and significant performance improvements. Due to the pluggable backends, this release brings supports for WebGL, and brings back support for some legacy (OpenGL 2) platforms. The high level APIs in pyglet v3 are
+> largely the same, but some adjustments will be necessary if you are using OpenGL directly in your game
+> or application. See the migration guide to prepare for the new release at https://pyglet.readthedocs.io/en/development/programming_guide/migration.html
+> If you have any issues with pyglet v3.0, please let us know on Discord, or open an issue.
+> The previous 2.1.x series will remain available for download. Please note:
+> **If you want to do a pull request for the previous release, please target the appropriate maintenance branch**. 
 
 * pyglet [documentation]
 * pyglet on [PyPI]
@@ -58,7 +58,6 @@ pyglet runs under Python 3.11+. Being written in pure Python, it also works on o
   * GDK 2.0+ or Pillow (required for loading images other than PNG and BMP)
   * OpenAL or Pulseaudio (required for playing audio)
 
-**As of pyglet 2.0, OpenGL 3.3+ is required**. 
 
 To play a large variety of compressed audio and video files,
 pyglet can optionally take advantage of [FFmpeg](https://ffmpeg.org/).
