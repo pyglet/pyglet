@@ -371,7 +371,7 @@ class Node(BaseNode):
 
             if self.rotation:
                 quat = Quaternion(self.rotation[3], *self.rotation[:3])
-                r = quat.to_mat4().transpose()
+                r = quat.to_mat4()
             else:
                 r = Mat4()
 
