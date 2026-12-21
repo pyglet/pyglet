@@ -20,7 +20,7 @@ import os.path
 from typing import TYPE_CHECKING
 
 from pyglet.util import CodecRegistry, Decoder, Encoder, DecodeException, EncodeException
-from pyglet import compat_platform
+from pyglet import IS_DOC_BUILD, compat_platform
 
 if TYPE_CHECKING:
     from pyglet.customtypes import MediaTypes
@@ -168,7 +168,7 @@ def add_default_codecs():
         pass
 
     # macOS default: Image I/O
-    if compat_platform == 'darwin':
+    if compat_platform == 'darwin' and not IS_DOC_BUILD:
         try:
             from pyglet.image.codecs import imageio
             registry.add_encoders(imageio)
