@@ -2,7 +2,7 @@ import pytest
 
 import math
 
-from pyglet.math import Quaternion, Mat3, Mat4, Vec4
+from pyglet.math import Quaternion, Mat3, Mat4, Vec3, Vec4
 
 
 @pytest.fixture
@@ -18,15 +18,38 @@ def isclose(q1: Quaternion, q2: Quaternion, tolerance: float = 0.000001) -> bool
 
 
 def test_to_mat3():
-    # TODO: Needs improvement. Just checking identity matrix.
-    q = Quaternion()
-    assert q.to_mat3() == Mat3()
+    assert Quaternion().to_mat3() == Mat3()
+
+    angle = math.pi / 2
+    q = Quaternion.from_rotation(angle, Vec3(0.0, 0.0, 1.0))
+    assert list(q.to_mat3()) == pytest.approx(list(Mat3().rotate(90.0)), abs=1e-12)
+    assert list(q.to_mat3() @ Vec3(1.0, 0.0, 0.0)) == pytest.approx([0.0, 1.0, 0.0], abs=1e-12)
+
+    q1 = Quaternion.from_rotation(0.4, Vec3(1.0, 0.0, 0.0))
+    q2 = Quaternion.from_rotation(0.7, Vec3(0.0, 1.0, 0.0))
+    q3 = Quaternion.from_rotation(-0.3, Vec3(0.0, 0.0, 1.0))
+    combined = q1 @ q2 @ q3
+    assert list(combined.to_mat3()) == pytest.approx(
+        list(q1.to_mat3() @ q2.to_mat3() @ q3.to_mat3()), abs=1e-12
+    )
 
 
 def test_to_mat4():
-    # TODO: Needs improvement. Just checking identity matrix.
-    q = Quaternion()
-    assert q.to_mat4() == Mat4()
+    assert Quaternion().to_mat4() == Mat4()
+
+    for axis in (Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)):
+        for angle in (math.pi / 2, -math.pi / 3, 1.1):
+            q = Quaternion.from_rotation(angle, axis)
+            expected = Mat4.from_rotation(angle, axis)
+            assert list(q.to_mat4()) == pytest.approx(list(expected), abs=1e-12)
+
+    q1 = Quaternion.from_rotation(0.4, Vec3(1.0, 0.0, 0.0))
+    q2 = Quaternion.from_rotation(0.7, Vec3(0.0, 1.0, 0.0))
+    q3 = Quaternion.from_rotation(-0.3, Vec3(0.0, 0.0, 1.0))
+    combined = q1 @ q2 @ q3
+    assert list(combined.to_mat4()) == pytest.approx(
+        list(q1.to_mat4() @ q2.to_mat4() @ q3.to_mat4()), abs=1e-12
+    )
 
 
 def test_norm_preservation():

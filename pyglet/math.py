@@ -1466,15 +1466,15 @@ class Quaternion(_typing.NamedTuple):
         z = self.z
 
         a = 1 - (y**2 + z**2) * 2
-        b = 2 * (x * y - z * w)
-        c = 2 * (x * z + y * w)
+        b = 2 * (x * y + z * w)
+        c = 2 * (x * z - y * w)
 
-        e = 2 * (x * y + z * w)
+        e = 2 * (x * y - z * w)
         f = 1 - (x**2 + z**2) * 2
-        g = 2 * (y * z - x * w)
+        g = 2 * (y * z + x * w)
 
-        i = 2 * (x * z - y * w)
-        j = 2 * (y * z + x * w)
+        i = 2 * (x * z + y * w)
+        j = 2 * (y * z - x * w)
         k = 1 - (x**2 + y**2) * 2
 
         # a, b, c, -
@@ -1493,15 +1493,15 @@ class Quaternion(_typing.NamedTuple):
         z = self.z
 
         a = 1 - (y**2 + z**2) * 2
-        b = 2 * (x * y - z * w)
-        c = 2 * (x * z + y * w)
+        b = 2 * (x * y + z * w)
+        c = 2 * (x * z - y * w)
 
-        e = 2 * (x * y + z * w)
+        e = 2 * (x * y - z * w)
         f = 1 - (x**2 + z**2) * 2
-        g = 2 * (y * z - x * w)
+        g = 2 * (y * z + x * w)
 
-        i = 2 * (x * z - y * w)
-        j = 2 * (y * z + x * w)
+        i = 2 * (x * z + y * w)
+        j = 2 * (y * z - x * w)
         k = 1 - (x**2 + y**2) * 2
 
         # a, b, c, -
