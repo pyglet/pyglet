@@ -1266,6 +1266,50 @@ def test_chain_stop_cancels_callback_operation(fake_clock):
     assert events == ['cancelled', 'stopped']
 
 
+def test_chain_stopped_during_operation_start_cancels_returned_callback(fake_clock):
+    events = []
+
+    @pyglet.clock.yielding_callback
+    def start_operation(complete, fail):
+        chain.stop()
+        return lambda: events.append('cancelled')
+
+    @pyglet.clock.chain
+    def sequence():
+        yield start_operation()
+
+    chain = sequence()
+    chain.start()
+    chain.stop()
+
+    assert events == ['cancelled']
+    assert chain.stopped
+
+
+@pytest.mark.parametrize('fail_operation', [False, True])
+def test_chain_stopped_after_synchronous_operation_settlement_does_not_cancel(fake_clock, fail_operation):
+    events = []
+
+    @pyglet.clock.yielding_callback
+    def start_operation(complete, fail):
+        if fail_operation:
+            fail(RuntimeError('operation failed'))
+        else:
+            complete(None)
+        chain.stop()
+        return lambda: events.append('cancelled')
+
+    @pyglet.clock.chain
+    def sequence():
+        yield start_operation()
+
+    chain = sequence()
+    chain.start()
+
+    assert events == []
+    assert chain.stopped
+
+
 def test_chain_reports_operation_errors(fake_clock):
     error = ValueError('bad event')
     captured = []

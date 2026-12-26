@@ -727,11 +727,18 @@ class Chain:
 
     def _wait_for_operation(self, operation: YieldingOperation) -> None:
         token = self._new_wait_token()
+        settled = False
 
         def complete(result: Any = None) -> None:
+            nonlocal settled
+            if self._wait_token is token:
+                settled = True
             self._resume_if_current(token, value=result)
 
         def fail(error: BaseException) -> None:
+            nonlocal settled
+            if self._wait_token is token:
+                settled = True
             self._resume_if_current(token, error=error)
 
         try:
@@ -741,6 +748,9 @@ class Chain:
             if self._wait_token is token:
                 self._operation = operation
                 self._cancel_operation = cancel
+            elif self.stopped and not settled and cancel is not None:
+                # stop() could not cancel an operation that was still starting.
+                cancel()
         except Exception as exc:  # noqa: BLE001
             fail(exc)
 
