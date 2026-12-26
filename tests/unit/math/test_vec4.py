@@ -357,6 +357,24 @@ def test_distance():
     assert Vec4(1, 2, 3, 4).distance(Vec4(2, 3, 4, 5)) == pytest.approx(2.0, abs=1e-5)
 
 
+@pytest.mark.parametrize("other", [(0.6, 0.8, 1.0, 1.0), Vec4(0.6, 0.8, 1.0, 1.0)])
+def test_lerp_rgba(other):
+    start = Vec4(0.2, 0.4, 0.6, 0.8)
+    assert start.lerp(other, 0.0) == start
+    assert start.lerp(other, 0.5) == pytest.approx(Vec4(0.4, 0.6, 0.8, 0.9))
+    assert start.lerp(other, 1.0) == pytest.approx(other)
+
+
+@pytest.mark.parametrize("other", [(2, 4, 6, 8), Vec4(2, 4, 6, 8)])
+def test_distance_vector_like(other):
+    assert Vec4(1, 2, 3, 4).distance(other) == pytest.approx(math.sqrt(30))
+
+
+@pytest.mark.parametrize("other", [(2, 4, 6, 8), Vec4(2, 4, 6, 8)])
+def test_dot_vector_like(other):
+    assert Vec4(1, 2, 3, 4).dot(other) == 60
+
+
 def test_normalize():
     assert Vec4(1, 0, 0).normalize() == Vec4(1, 0, 0)
     assert Vec4(0, 1, 0).normalize() == Vec4(0, 1, 0)
