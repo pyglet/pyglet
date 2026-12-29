@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 
 from pyglet.image import ImageData
@@ -143,3 +145,43 @@ def test_rgba_from_padded_r_with_output_padding():
         1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 0, 0,
         5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 0, 0,
     ))
+
+
+@pytest.mark.parametrize("data_type", ["H", "f"])
+def test_typed_image_default_pitch(data_type):
+    pixel = struct.pack(f"=3{data_type}", 10, 20, 30)
+    image = ImageData(2, 1, "RGB", pixel * 2, data_type=data_type)
+
+    assert image.pitch == 2 * len(pixel)
+    assert image.get_bytes() == pixel * 2
+
+
+@pytest.mark.parametrize("data_type", ["H", "f"])
+@pytest.mark.parametrize("reverse_rows", [False, True])
+def test_typed_image_region_preserves_full_components(data_type, reverse_rows):
+    # Three RGB pixels per row, with alignment padding.
+    pixels = [
+        [(1, 2, 3), (10, 20, 30), (40, 50, 60)],
+        [(4, 5, 6), (70, 80, 90), (100, 110, 120)],
+    ]
+    rows = [
+        b"".join(struct.pack(f"=3{data_type}", *pixel) for pixel in row)
+        for row in pixels
+    ]
+    rows = [row + b"\x00" * 4 for row in rows]
+    source_pitch = len(rows[0])
+    if reverse_rows:
+        rows.reverse()
+        source_pitch = -source_pitch
+    image = ImageData(3, 2, "RGB", b"".join(rows), pitch=source_pitch, data_type=data_type)
+
+    region = image.get_region(1, 0, 2, 2)
+    assert region.data_type == data_type
+    expected = b"".join(
+        struct.pack(f"=3{data_type}", *pixel) for row in pixels for pixel in row[1:]
+    )
+    assert region.get_bytes() == expected
+
+    packed_pitch = len(expected) // 2
+    assert region.get_bytes("RGB", -packed_pitch) == expected[packed_pitch:] + expected[:packed_pitch]
+    assert image.get_bytes() == b"".join(rows)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import struct
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Sequence
@@ -191,7 +192,8 @@ class ImageData(_AbstractImage):
                 supplied object is retained until a conversion requires bytes.
             pitch:
                 If specified, the number of bytes per row.  Negative values
-                indicate a top-to-bottom arrangement.  Defaults to ``width * len(format)``.
+                indicate a top-to-bottom arrangement. Defaults to the packed row size
+                in bytes, accounting for the component data type.
             data_type:
                 The data type of the underlying data. Defaults to unsigned bytes.
         """
@@ -200,7 +202,7 @@ class ImageData(_AbstractImage):
         self._current_format = self._desired_format = fmt.upper()
         self._data_type = data_type
         self._current_data = data
-        self.pitch = pitch or width * len(fmt)
+        self.pitch = pitch or width * len(fmt) * struct.calcsize(data_type)
         self._current_pitch = self.pitch
 
     def __getstate__(self) -> dict[str, int | str | bytes]:
@@ -425,8 +427,9 @@ class ImageDataRegion(ImageData):
         }
 
     def get_bytes(self, fmt: str | None = None, pitch: int | None = None) -> bytes:
-        x1 = len(self._current_format) * self.x
-        x2 = len(self._current_format) * (self.x + self.width)
+        pixel_size = len(self._current_format) * struct.calcsize(self._data_type)
+        x1 = pixel_size * self.x
+        x2 = pixel_size * (self.x + self.width)
 
         self._ensure_bytes()
         data = cast(bytes, self._current_data)
@@ -438,7 +441,7 @@ class ImageDataRegion(ImageData):
         rows = [row[x1:x2] for row in rows[self.y : self.y + self.height]]
         self._current_data = b''.join(rows)
         self._source_height = self.height
-        self._current_pitch = self.width * len(self._current_format)
+        self._current_pitch = self.width * pixel_size
         self._current_texture = None
         self.x = 0
         self.y = 0
