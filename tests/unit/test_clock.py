@@ -544,6 +544,29 @@ def test_zero_duration_tween_completes_immediately(tween_clock):
     assert instance.get_sleep_time(True) is None
 
 
+def test_stopping_tween_from_first_update_cancels_it(tween_clock):
+    instance, now = tween_clock
+    values = []
+
+    def update(progress):
+        values.append(progress)
+        if progress == 0.0:
+            tween.stop()
+
+    tween = instance.tween(1.0, update)
+    tween.start()
+
+    assert tween.stopped
+
+    now[0] = 0.25
+    instance.tick(poll=True)
+    now[0] = 1.0
+    instance.tick(poll=True)
+
+    assert values == [0.0]
+    assert instance.get_sleep_time(True) is None
+
+
 def test_tween_pause_excludes_paused_time(tween_clock):
     instance, now = tween_clock
     values = []
