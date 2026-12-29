@@ -530,7 +530,7 @@ class Ui_MainWindow:
             action.fileName = fileName
             action.setCheckable(True)
             action.setChecked(True)
-            action.triggered.connect(lambda: self.removeImage(action))
+            action.triggered.connect(lambda _checked=False, action=action: self.removeImage(action))
             image = pyglet.image.load(fileName)
             image.shader_name = shader_name
             action.image = image
