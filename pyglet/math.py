@@ -864,16 +864,16 @@ class Vec4(_typing.NamedTuple):
         """Create a new Vec4 linearly interpolated between this vector and another Vec4.
 
         Args:
-          other: Another Vec4 instance.
+          other: Another Vec4 instance or tuple of four floats.
           amount: The amount of interpolation between this vector, and the other
                   vector. This should be a value between 0.0 and 1.0. For example:
                   0.5 is the midway point between both vectors.
         """
         return Vec4(
-            self.x + (amount * (other.x - self.x)),
-            self.y + (amount * (other.y - self.y)),
-            self.z + (amount * (other.z - self.z)),
-            self.w + (amount * (other.w - self.w)),
+            self.x + (amount * (other[0] - self.x)),
+            self.y + (amount * (other[1] - self.y)),
+            self.z + (amount * (other[2] - self.z)),
+            self.w + (amount * (other[3] - self.w)),
         )
 
     def distance(self, other: Vec4 | tuple[float, float, float, float]) -> float:
@@ -883,10 +883,10 @@ class Vec4(_typing.NamedTuple):
             other: The point to calculate the distance to.
         """
         return sqrt(
-            ((other.x - self.x) ** 2)
-            + ((other.y - self.y) ** 2)
-            + ((other.z - self.z) ** 2)
-            + ((other.w - self.w) ** 2),
+            ((other[0] - self.x) ** 2)
+            + ((other[1] - self.y) ** 2)
+            + ((other[2] - self.z) ** 2)
+            + ((other[3] - self.w) ** 2),
         )
 
     def normalize(self) -> Vec4:
@@ -956,9 +956,9 @@ class Vec4(_typing.NamedTuple):
         """Calculate the dot product of this vector and another 4D vector.
 
         Args:
-            other: Another Vec4 instance.
+            other: Another Vec4 instance or tuple of four floats.
         """
-        return self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w
+        return self.x * other[0] + self.y * other[1] + self.z * other[2] + self.w * other[3]
 
     def index(self, *args: _typing.Any) -> int:
         raise NotImplementedError("Vec types can be indexed directly.")
