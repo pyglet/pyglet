@@ -120,7 +120,7 @@ def add_default_codecs() -> None:
     except ImportError:
         pass
 
-    if pyglet.compat_platform.startswith("darwin"):
+    if pyglet.compat_platform.startswith("darwin") and not pyglet.IS_DOC_BUILD:
         try:
             from . import coreaudio  # noqa: PLC0415
             registry.add_decoders(coreaudio)
