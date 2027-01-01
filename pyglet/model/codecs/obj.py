@@ -135,13 +135,30 @@ def parse_obj_file(filename, file=None) -> list[Mesh]:
             materials = load_material_library(filename=material_abspath)            
 
         elif values[0] in ('usemtl', 'usemat'):
-            material = materials.get(values[1])
-            if mesh is not None:
-                mesh.primitives[0].material = material
+            # An unknown material name falls back to the default material
+            # instead of leaving the mesh with a None material.
+            new_material = materials.get(values[1], default_material)
+            if (mesh is not None
+                    and mesh.primitives[0].attributes[0].array
+                    and mesh.primitives[0].material is not new_material):
+                # Faces already added belong to the previous material
+                # group; start a new mesh so they keep that material
+                # instead of being overwritten by this one.
+                mesh = _new_mesh(name=mesh.name, material=new_material)
+                meshes.append(mesh)
+            elif mesh is not None:
+                mesh.primitives[0].material = new_material
+            material = new_material
 
-        elif values[0] == 'o':
-            mesh = _new_mesh(name=values[1], material=default_material)
-            meshes.append(mesh)
+        elif values[0] in ('o', 'g'):
+            name = values[1] if len(values) > 1 else 'unknown'
+            if mesh is not None and not mesh.primitives[0].attributes[0].array:
+                # No faces yet: this object/group statement just names
+                # the pending mesh rather than creating an empty one.
+                mesh.name = name
+            else:
+                mesh = _new_mesh(name=name, material=material or default_material)
+                meshes.append(mesh)
 
         elif values[0] == 'f':
             if material is None:
