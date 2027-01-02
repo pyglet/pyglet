@@ -181,7 +181,7 @@ set a transparent framebuffer if the graphics card and windowing system both all
 
         * - Style
           - Windows
-          - Mac OS X
+          - macOS
         * - :py:attr:`~pyglet.window.Window.WINDOW_STYLE_DEFAULT`
           - .. image:: img/window_xp_default.png
           - .. image:: img/window_osx_default.png
@@ -215,11 +215,28 @@ depending on your usage. It would be pragmatic to test your use case on all oper
 support with your application.
 
 The appearance and behaviour of windows in Linux will vary greatly depending
-on the distribution, window manager and user preferences.
+on the distribution, window manager and user preferences, which is why no
+Linux screenshots are shown above. On Linux (X11), pyglet requests the
+corresponding window type from the window manager: default, dialog, and tool
+windows are created as ``_NET_WM_WINDOW_TYPE_NORMAL``,
+``_NET_WM_WINDOW_TYPE_DIALOG``, and ``_NET_WM_WINDOW_TYPE_UTILITY``
+respectively, while borderless and overlay windows ask the window manager
+for no decorations at all. How a given window manager honours these requests
+-- for example, whether a tool window appears in the task bar -- is up to
+the window manager.
+
+Transparent windows (:py:attr:`~pyglet.window.Window.WINDOW_STYLE_TRANSPARENT`)
+have a transparent framebuffer, so only what the application draws is
+visible, but they otherwise behave like normal windows and still receive
+mouse and keyboard input. They are useful for non-rectangular windows and
+desktop widgets that the user interacts with directly.
 
 Overlay windows (:py:attr:`~pyglet.window.Window.WINDOW_STYLE_OVERLAY`)
-require custom sizing and moving of the respective window. By default, overlay's are always on top,
-and do not accept mouse clicks.
+also have a transparent framebuffer, and require custom sizing and moving
+of the respective window. By default, overlays are always on top, and do
+not accept mouse clicks: clicks pass through to the window underneath.
+They are useful for heads-up displays and other information shown over
+another application without interfering with it.
 
 Borderless windows (:py:attr:`~pyglet.window.Window.WINDOW_STYLE_BORDERLESS`)
 are not decorated by the operating system at all, and have no way to be resized
